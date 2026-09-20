@@ -400,9 +400,14 @@ func ApplyRules(ctx context.Context, messages []model.IngestedMessage, facts []m
 			continue
 		}
 		if len(jobTokens) > 0 && mail.LooksJobish(f.What+" "+f.Title+" "+msg.Subject+" "+msg.From) && !matchesJobFilter(f, msg, jobTokens) {
-			noise++
-			digestlog.LogDecide(ctx, "skip", "job-filter", msg.From, msg.Subject, "job-ish but does not match watch criteria", msg.Body)
-			continue
+			// Confirmed keep on a non-listing rule (e.g. application updates) wins over the openings filter.
+			if keep, ok := KeepRuleByIndex(rules, f.MatchedRule); ok && keep.Type != model.RuleJobFilter {
+				// fall through
+			} else {
+				noise++
+				digestlog.LogDecide(ctx, "skip", "job-filter", msg.From, msg.Subject, "job-ish but does not match watch criteria", msg.Body)
+				continue
+			}
 		}
 		if strings.TrimSpace(f.Title) == "" && strings.TrimSpace(f.Summary) == "" && mail.CompileLine(f) == "" {
 			noise++
@@ -600,7 +605,7 @@ func ruleAppendixLine(r model.MailRule) string {
 	case model.RuleAlwaysShow:
 		return "Always mention mail matching " + r.Pattern + "."
 	case model.RuleJobFilter:
-		return "Only mention job-search mail if it matches: " + r.Pattern + "."
+		return "Only mention job openings/alerts/listings if they match: " + r.Pattern + " (not application rejections, offers, or status on an application already submitted)."
 	default:
 		return strings.TrimSpace(r.Pattern)
 	}
@@ -626,6 +631,7 @@ func RulePromptAppendix(rules []model.MailRule) string {
 	}
 	var b strings.Builder
 	b.WriteString("Watch/keep rules win when they fit the email. Skip rules only hide the skipped subclass, not the watched item.\n")
+	b.WriteString("Job-filter keep rules cover openings/alerts only. Application rejection/offer/status mail belongs on an application-updates keep rule when listed, never on the job-filter number.\n")
 	if len(keep) > 0 {
 		b.WriteString("Keep rules (set matched_rule to that number only when keep=true AND the body clearly fits that rule; set rule_confidence 0-100 for that pick, or 0 if matched_rule=0):\n")
 		b.WriteString(strings.Join(keep, "\n"))

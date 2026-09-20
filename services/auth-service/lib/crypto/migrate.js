@@ -69,6 +69,23 @@ async function ensureUserIdentityColumns(pool) {
     `);
 }
 
+async function ensureAccessWaitlist(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS access_waitlist (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            email TEXT NOT NULL,
+            note TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            reviewed_at TIMESTAMPTZ
+        )
+    `);
+    await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS access_waitlist_email_unique
+        ON access_waitlist (lower(email))
+    `);
+}
+
 async function migratePlaintextTokens(pool, key) {
     const res = await pool.query(
         `SELECT user_id, provider, email, access_token, refresh_token
@@ -139,6 +156,7 @@ function alreadyEncrypted(value) {
 module.exports = {
     ensureOauthColumns,
     ensureUserIdentityColumns,
+    ensureAccessWaitlist,
     migratePlaintextTokens,
     claimDeadGmailNotice,
     unclaimDeadGmailNotice,

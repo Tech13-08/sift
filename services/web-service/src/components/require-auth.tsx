@@ -22,7 +22,7 @@ export function RequireAuth({
   const reloadMe = useCallback(async () => {
     const res = await apiGet<Me>("/api/me");
     if (!res.ok) {
-      router.replace("/?error=auth");
+      router.replace("/?error=login_required");
       return;
     }
     setMe(res.data);
@@ -35,7 +35,7 @@ export function RequireAuth({
       const res = await apiGet<Me>("/api/me");
       if (cancelled) return;
       if (!res.ok) {
-        router.replace("/?error=auth");
+        router.replace("/?error=login_required");
         return;
       }
       setMe(res.data);

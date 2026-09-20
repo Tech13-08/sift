@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { apiSend, type Me } from "@/lib/api";
+import { usePathname } from "next/navigation";
+import { apiSend, clearAuthToken, type Me } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { SiftLogo } from "@/components/sift-logo";
 import { cn } from "@/lib/utils";
@@ -22,13 +22,15 @@ const links = [
 
 export function AppShell({ me, children }: { me: Me; children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
   const setupDone = me.setup.gmail && me.setup.schedule;
 
   async function logout() {
-    await apiSend("/api/logout", "POST");
-    router.push("/");
-    router.refresh();
+    try {
+      await apiSend("/api/logout", "POST");
+    } finally {
+      clearAuthToken();
+      window.location.assign("/");
+    }
   }
 
   return (

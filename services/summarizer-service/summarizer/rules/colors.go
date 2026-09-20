@@ -138,6 +138,18 @@ func ColorFromMatchedRule(rules []model.MailRule, n int) int {
 	return EmbedColor(colorable[n-1].Color)
 }
 
+// KeepRuleByIndex returns the keep/watch rule numbered n in RulePromptAppendix (1-based).
+func KeepRuleByIndex(rules []model.MailRule, n int) (model.MailRule, bool) {
+	if n <= 0 {
+		return model.MailRule{}, false
+	}
+	colorable := ColorableKeepRules(rules)
+	if n > len(colorable) {
+		return model.MailRule{}, false
+	}
+	return colorable[n-1], true
+}
+
 // ColorForFact prefers a confirmed matched keep rule; falls back to keyword ColorForMail.
 // Watch-claimed mail uses keyword matching so watch criteria stay authoritative for color.
 func ColorForFact(rules []model.MailRule, msg model.IngestedMessage, f model.MessageFacts) int {

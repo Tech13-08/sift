@@ -165,6 +165,22 @@ Re-copy Compose → k3d: `make migrate-db-from-compose`.
 - Change password / delete account: **Account** (username in header)
 - Never set `DIGEST_TEST_ENDPOINT=1` on the public host
 
+### Gmail access waitlist (OAuth Testing mode)
+
+While the Google OAuth app is in **Testing**, only listed **test users** can link Gmail (cap **100**). Visitors request access from the landing page (**Request access** → `POST /api/waitlist`). Pending rows live in `access_waitlist`.
+
+Review interactively (no gcloud API for test users — you add them in Console):
+
+```bash
+make review-waitlist
+```
+
+For each pending Gmail: **approve** copies the address, opens  
+`https://console.cloud.google.com/auth/audience?project=sift-emailreader`  
+(Test users → Add users). After you save in Console and press Enter, the script emails them via Resend (same `SMTP_*` in `.env`) and marks the row approved. **Deny** / **skip** / **quit** as prompted.
+
+Override project with `GCP_PROJECT=…`. Testing-mode refresh tokens still expire ~7 days until the app is published.
+
 ### SMTP (password-reset email)
 
 Without SMTP, forgot-password links are **logged** by auth-service. Prod uses **Resend** over SMTP. Add to `.env` then `make sync-secrets-from-env` and restart auth:

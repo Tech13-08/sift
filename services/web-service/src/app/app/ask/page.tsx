@@ -20,7 +20,11 @@ function AskView() {
     const res = await apiSend<{ reply: string }>("/api/ask", "POST", { text });
     setLoading(false);
     if (!res.ok) {
-      toast.error(res.error || "Ask failed");
+      if (res.error === "rate_limited") {
+        toast.error(res.message || "Too many asks. Wait a few minutes.");
+      } else {
+        toast.error(res.message || res.error || "Ask failed");
+      }
       return;
     }
     setReply(res.data.reply || "(empty reply)");

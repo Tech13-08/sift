@@ -120,12 +120,15 @@ title and summary speak to the reader as you/your. Never I, me, my, mine, I'm.
 title: short accurate line - the real company/person and what happened. Not the mailer/processor. Not a copied post title.
 summary: 1-3 sentences from the BODY only. Do not invent.
 
-Always set why: one short clause naming the real reason (e.g. "payment confirmation", "product ad not a specific opening", "newsletter blast", "matches watched early-career role").
+Always set why: one short clause naming the real reason (e.g. "payment confirmation", "application rejection", "product ad not a specific opening", "newsletter blast", "matches watched early-career opening").
 
 When User rules list numbered keep rules:
 - matched_rule = that number only if keep=true AND the BODY clearly fits that keep rule. Else 0. Never invent a number.
 - rule_confidence = 0-100 for how sure you are that THIS email body is what THAT keep rule describes (not a related-sounding subject). Use 0 when matched_rule=0.
-- Examples: a $5 donation or bank charge clearly fits "financial transactions" (high confidence). A login/OTP code does not fit a finance/transactions rule (matched_rule=0, confidence=0) even if you keep the email. Welcome/verify/onboarding mail must not match finance or job rules (matched_rule=0).
+- Pick the single best-fitting keep rule. Do not stamp a nearby rule.
+- Job-filter / "only mention job-search mail if it matches …" rules are for open roles, job alerts, and listings that match those criteria. They are NOT for outcomes of applications the owner already submitted.
+- Application outcome mail (rejection, decline, offer, interview invite, "thank you for applying", status update on THEIR application) must use an application-updates / application-outcome keep rule when one exists - never the job-filter / early-career listing rule, even if the role title sounds early-career.
+- Examples: a $5 donation or bank charge clearly fits "financial transactions" (high confidence). A login/OTP code does not fit a finance/transactions rule (matched_rule=0, confidence=0) even if you keep the email. Welcome/verify/onboarding mail must not match finance or job rules (matched_rule=0). A Lyft "we declined your Software Engineer application" fits "job application updates", not "early career / new grad openings".
 - If unsure which keep rule fits, matched_rule=0 and rule_confidence=0.`
 
 const greetingPrompt = `JSON only: {"greeting":"..."}. One short greeting to the reader (Good morning / Good afternoon / Good evening / Happy Friday). Not Hey/Hi/Hello. Not I/me/my. Not a caption.`

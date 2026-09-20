@@ -19,8 +19,11 @@ func TestRulePromptAppendix(t *testing.T) {
 	if !strings.Contains(got, "[1] treat emails about finance update") {
 		t.Fatalf("missing numbered keep rule: %q", got)
 	}
-	if !strings.Contains(got, "[2] Only mention job-search mail if it matches: ML, backend") {
+	if !strings.Contains(got, "[2] Only mention job openings/alerts/listings if they match: ML, backend") {
 		t.Fatalf("missing numbered job filter: %q", got)
+	}
+	if !strings.Contains(got, "Application rejection") {
+		t.Fatalf("missing job-filter vs application-updates guidance: %q", got)
 	}
 	if !strings.Contains(got, "Do not mention Factor75") || !strings.Contains(got, "insomniac") {
 		t.Fatalf("missing skip lines: %q", got)
@@ -486,6 +489,37 @@ func TestApplyRulesKeepsReplyToMeEvenIfMuted(t *testing.T) {
 	}
 	if !kept[0].ReplyToMe || kept[0].Kind != model.KindNotice {
 		t.Fatalf("%+v", kept[0])
+	}
+}
+
+func TestApplyRulesKeepsApplicationUpdateDespiteJobFilter(t *testing.T) {
+	rules := []model.MailRule{
+		{Type: model.RuleJobFilter, Pattern: "full time roles within the United States targeted towards early career/new grads", Color: NamedColors["blue"]},
+		{Type: model.RuleInstruction, Instruction: "keep/watch nuance that names job application updates", Color: NamedColors["blue"]},
+	}
+	msg := model.IngestedMessage{
+		From:    "updates@eprivatemail.com",
+		Subject: "Follow Up from Lyft - Falak Tulsi - Software Engineer",
+		Body:    "We regret to inform you that we will not be moving forward with your Software Engineer application.",
+	}
+	// Correct matched_rule = 2 (application updates), not 1 (job openings filter).
+	facts := []model.MessageFacts{{
+		Kind: model.KindNotice, MatchedRule: 2, RuleConfidence: 95,
+		Title: "Lyft declined your Software Engineer application",
+		Outcome: "keep via qwen: application rejection",
+	}}
+	kept, noise := ApplyRules(context.Background(), []model.IngestedMessage{msg}, facts, rules)
+	if noise != 0 || len(kept) != 1 {
+		t.Fatalf("application update should survive job-filter: kept=%+v noise=%d", kept, noise)
+	}
+	// Wrong stamp on job-filter still gets dropped when listing keywords are absent.
+	wrong := []model.MessageFacts{{
+		Kind: model.KindNotice, MatchedRule: 1, RuleConfidence: 95,
+		Title: "Lyft declined your Software Engineer application",
+	}}
+	kept2, noise2 := ApplyRules(context.Background(), []model.IngestedMessage{msg}, wrong, rules)
+	if noise2 != 1 || len(kept2) != 0 {
+		t.Fatalf("mismatched job-filter stamp should still drop: kept=%+v noise=%d", kept2, noise2)
 	}
 }
 

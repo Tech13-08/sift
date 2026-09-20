@@ -17,7 +17,8 @@ for (const action of [
     'discord_linked',
     'discord_unlinked',
     'contact_email_changed',
-    'account_deleted'
+    'account_deleted',
+    'waitlist_requested'
 ]) {
     userActions.inc({ action }, 0);
 }

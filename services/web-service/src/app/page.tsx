@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { SiftLogo } from "@/components/sift-logo";
@@ -16,12 +16,12 @@ const PASSWORD_RULES = "At least 8 characters (max 128).";
 
 function LandingInner() {
   const params = useSearchParams();
-  const router = useRouter();
   const error = params.get("error");
-  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "waitlist">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [waitlistEmail, setWaitlistEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [formInfo, setFormInfo] = useState("");
@@ -33,6 +33,8 @@ function LandingInner() {
     banner = "That Gmail inbox is already linked to another Sift account.";
   } else if (error === "discord_taken") {
     banner = "That Discord account is already linked to another Sift account.";
+  } else if (error === "login_required") {
+    banner = "Sign in to continue.";
   } else if (error === "google_first" || error === "auth") {
     banner = "Sign-in didn’t finish. Try again.";
   } else if (error === "reset_ok") {
@@ -49,7 +51,34 @@ function LandingInner() {
     if (code === "password") return PASSWORD_RULES;
     if (code === "password_mismatch") return "Passwords do not match.";
     if (code === "rate_limited") return "Too many tries. Wait a few minutes.";
+    if (code === "demo_readonly") return "The shared demo account cannot do that. Create your own account instead.";
+    if (code === "email") return "Enter a Gmail address (@gmail.com or @googlemail.com).";
+    if (code === "already_approved") return "That Gmail already has access. Create an account and link it from Inboxes.";
+    if (code === "denied") return "That request was not approved. Contact support if you think this is a mistake.";
     return "Could not complete that. Try again.";
+  }
+
+  async function tryDemo() {
+    setMode("login");
+    setFormError("");
+    setFormInfo("");
+    setUsername("demo");
+    setPassword("demodemo");
+    setBusy(true);
+    try {
+      const res = await apiSend("/api/login", "POST", { username: "demo", password: "demodemo" });
+      if (!res.ok) {
+        setFormError(mapAuthError(res.error, res.message));
+        return;
+      }
+      // Full navigation so the session cookie is committed before /api/me runs.
+      window.location.assign("/app");
+      return;
+    } catch {
+      setFormError("Network error - check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function onSubmit(e: FormEvent) {
@@ -66,6 +95,20 @@ function LandingInner() {
 
     setBusy(true);
     try {
+      if (mode === "waitlist") {
+        const res = await apiSend<{ ok?: boolean; message?: string }>("/api/waitlist", "POST", {
+          email: waitlistEmail,
+        });
+        if (!res.ok) {
+          setFormError(mapAuthError(res.error, res.message));
+          return;
+        }
+        setFormInfo(
+          res.data.message || "Request received — we’ll email you when your Gmail can link."
+        );
+        return;
+      }
+
       if (mode === "forgot") {
         const res = await apiSend<{ ok?: boolean; message?: string }>("/api/password/forgot", "POST", {
           username,
@@ -91,8 +134,8 @@ function LandingInner() {
         setFormError(mapAuthError(res.error, res.message));
         return;
       }
-      router.replace("/app");
-      router.refresh();
+      window.location.assign("/app");
+      return;
     } catch {
       setFormError("Network error - check your connection and try again.");
     } finally {
@@ -172,6 +215,18 @@ function LandingInner() {
               >
                 Forgot password
               </button>
+              <span className="text-muted-foreground">·</span>
+              <button
+                type="button"
+                className={mode === "waitlist" ? "text-amber" : "text-muted-foreground"}
+                onClick={() => {
+                  setMode("waitlist");
+                  setFormError("");
+                  setFormInfo("");
+                }}
+              >
+                Request access
+              </button>
             </div>
 
             {mode === "register" ? (
@@ -189,22 +244,44 @@ function LandingInner() {
               </p>
             ) : null}
 
-            <label className="text-sm text-muted-foreground">
-              Username
-              <input
-                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-                required
-                minLength={3}
-                maxLength={32}
-                pattern="[A-Za-z0-9_]+"
-                title={USERNAME_RULES}
-              />
-            </label>
+            {mode === "waitlist" ? (
+              <p className="text-sm text-muted-foreground">
+                Gmail linking is invite-only while Sift’s Google app is in testing. Request access with the Gmail you
+                want to connect — we’ll email you when it’s ready.
+              </p>
+            ) : null}
 
-            {mode !== "forgot" ? (
+            {mode === "waitlist" ? (
+              <label className="text-sm text-muted-foreground">
+                Gmail address
+                <input
+                  type="email"
+                  className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  value={waitlistEmail}
+                  onChange={(e) => setWaitlistEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                  placeholder="you@gmail.com"
+                />
+              </label>
+            ) : (
+              <label className="text-sm text-muted-foreground">
+                Username
+                <input
+                  className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                  required
+                  minLength={3}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9_]+"
+                  title={USERNAME_RULES}
+                />
+              </label>
+            )}
+
+            {mode !== "forgot" && mode !== "waitlist" ? (
               <label className="text-sm text-muted-foreground">
                 Password
                 <input
@@ -247,8 +324,23 @@ function LandingInner() {
                   ? "Create account"
                   : mode === "forgot"
                     ? "Send reset link"
-                    : "Sign in"}
+                    : mode === "waitlist"
+                      ? "Request access"
+                      : "Sign in"}
             </Button>
+
+            {mode === "login" ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                className="mt-1 h-11 px-6 text-base"
+                disabled={busy}
+                onClick={() => void tryDemo()}
+              >
+                Try demo
+              </Button>
+            ) : null}
 
             {mode === "login" ? (
               <p className="text-xs text-muted-foreground">

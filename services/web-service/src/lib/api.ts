@@ -14,6 +14,7 @@ export type Me = {
   discord_id?: string | null;
   timezone: string;
   digest_local_time: string;
+  is_demo?: boolean;
   setup: SetupStatus;
   mailboxes_need_relink: boolean;
   discord_server_invite?: string;
@@ -58,6 +59,44 @@ export type DigestMessage = {
   outcome: string | null;
 };
 
+const AUTH_TOKEN_KEY = "sift_auth_token";
+
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null | undefined) {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // private mode / blocked storage — cookie path may still work
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken(null);
+}
+
+function authHeaders(extra?: HeadersInit): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (extra) {
+    const h = new Headers(extra);
+    h.forEach((v, k) => {
+      headers[k] = v;
+    });
+  }
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
 async function parseJSON<T>(res: Response): Promise<T> {
   const text = await res.text();
   if (!text) {
@@ -67,7 +106,11 @@ async function parseJSON<T>(res: Response): Promise<T> {
 }
 
 export async function apiGet<T>(path: string): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
-  const res = await fetch(path, { credentials: "include", cache: "no-store" });
+  const res = await fetch(path, {
+    credentials: "include",
+    cache: "no-store",
+    headers: authHeaders(),
+  });
   if (!res.ok) {
     return { ok: false, status: res.status };
   }
@@ -85,15 +128,18 @@ export async function apiSend<T>(
   const res = await fetch(path, {
     method,
     credentials: "include",
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: authHeaders(body !== undefined ? { "Content-Type": "application/json" } : undefined),
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) {
     return { ok: true, data: {} as T, status: 204 };
   }
-  const data = await parseJSON<T & { error?: string; message?: string }>(res);
+  const data = await parseJSON<T & { error?: string; message?: string; token?: string }>(res);
   if (!res.ok) {
     return { ok: false, status: res.status, error: data?.error, message: data?.message };
+  }
+  if (typeof data?.token === "string" && data.token) {
+    setAuthToken(data.token);
   }
   return { ok: true, data, status: res.status };
 }

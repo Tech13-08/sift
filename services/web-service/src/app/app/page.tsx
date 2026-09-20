@@ -14,8 +14,10 @@ function LinkErrorToast() {
     const err = params.get("error");
     if (err === "discord_taken") {
       toast.error("That Discord account is already linked to another Sift account.");
-    } else if (err === "gmail_taken") {
+    } else     if (err === "gmail_taken") {
       toast.error("That Gmail inbox is already linked to another Sift account.");
+    } else if (err === "demo_readonly") {
+      toast.error("The shared demo account cannot do that. Create your own account instead.");
     }
   }, [params]);
   return null;

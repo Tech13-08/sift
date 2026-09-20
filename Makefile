@@ -12,7 +12,7 @@ TAG := $(shell date +%s)
 	sync-branding sync-auth sync-web sync-ingestion sync-summarizer sync-discord sync-all watch-pods \
 	sync-secrets-from-env migrate-db-from-compose stop-compose-prod promote-k3d-prod \
 	pubsub-point-at-public ensure-up install-autostart install-ollama-autostart install-monitoring \
-	backup-db
+	backup-db review-waitlist
 
 # Create local k3d cluster if missing. Maps host :8088 → Traefik :80.
 create-cluster:
@@ -214,3 +214,8 @@ watch-pods:
 install-monitoring:
 	chmod +x scripts/install-monitoring.sh
 	./scripts/install-monitoring.sh
+
+# Interactive Gmail OAuth test-user waitlist (approve → Console → email). See docs/OPS.md.
+review-waitlist:
+	chmod +x scripts/review-waitlist.sh
+	./scripts/review-waitlist.sh

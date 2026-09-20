@@ -1,5 +1,6 @@
 const RULE_TYPES = new Set(['mute', 'always_show', 'job_filter', 'instruction']);
 const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = require('express-rate-limit');
 const { cancelWatchRenewal, cancelAllWatchRenewalsForUser } = require('./gmail/renew');
 const {
     USERNAME_RULES,
@@ -12,10 +13,16 @@ const {
 } = require('./auth/password');
 const { sendMail, publicWebBase, newResetToken, hashResetToken, buildPasswordResetEmail } = require('./mail');
 const { recordUserAction } = require('./metrics');
+const { DEMO_MAILBOX, isDemoUser, isDemoUsername } = require('./demo-seed');
+
+const DEMO_READONLY = {
+    error: 'demo_readonly',
+    message: 'The shared demo account cannot do that. Create your own account instead.'
+};
 
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 30,
+    windowMs: 5 * 60 * 1000,
+    limit: 50,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'rate_limited' }
@@ -28,6 +35,35 @@ const resetLimiter = rateLimit({
     legacyHeaders: false,
     message: { error: 'rate_limited' }
 });
+
+const waitlistLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'rate_limited' }
+});
+
+// Ask hits Ollama — keep this tight per signed-in user (fallback: IP).
+const askLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'rate_limited', message: 'Too many asks. Wait a few minutes.' },
+    keyGenerator: (req) => {
+        if (req.user?.id) return `ask:user:${req.user.id}`;
+        return `ask:ip:${ipKeyGenerator(req.ip)}`;
+    }
+});
+
+function normalizeWaitlistEmail(raw) {
+    return String(raw || '').trim().toLowerCase();
+}
+
+function isGmailAddress(email) {
+    return /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(email);
+}
 
 function requireUser(req, res) {
     if (!req.user) {
@@ -59,7 +95,11 @@ async function countGoogleMailboxes(pool, userId) {
     return res.rows[0]?.n || 0;
 }
 
-function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
+function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone, issueToken, revokeToken, tokenFromReq }) {
+    const issue = typeof issueToken === 'function' ? issueToken : async () => null;
+    const revoke = typeof revokeToken === 'function' ? revokeToken : async () => {};
+    const readToken = typeof tokenFromReq === 'function' ? tokenFromReq : () => '';
+
     app.get('/api/auth-rules', (_req, res) => {
         res.json({
             username: USERNAME_RULES,
@@ -68,7 +108,8 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     });
 
     app.post('/api/register', authLimiter, async (req, res) => {
-        if (req.user) {
+        // Cookie session only — bearer-only clients may re-auth to rotate tokens.
+        if (req.session?.passport?.user) {
             return res.status(400).json({ error: 'already_signed_in' });
         }
         const username = normalizeUsername(req.body?.username);
@@ -76,6 +117,12 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
         const passwordConfirm = String(req.body?.password_confirm ?? req.body?.passwordConfirm ?? '');
         const userErr = validateUsername(username);
         if (userErr) return res.status(400).json({ error: 'username', message: userErr });
+        if (isDemoUsername(username)) {
+            return res.status(409).json({
+                error: 'username_taken',
+                message: 'That username is reserved for the shared demo.'
+            });
+        }
         const passErr = validatePassword(password);
         if (passErr) return res.status(400).json({ error: 'password', message: passErr });
         if (password !== passwordConfirm) {
@@ -97,8 +144,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
             await new Promise((resolve, reject) => {
                 req.login(user, (err) => (err ? reject(err) : resolve()));
             });
+            const token = await issue(user.id);
             recordUserAction('signup');
-            res.status(201).json({ ok: true, id: user.id, username: user.username });
+            res.status(201).json({ ok: true, id: user.id, username: user.username, token });
         } catch (err) {
             if (err && err.code === '23505') {
                 return res.status(409).json({ error: 'username_taken', message: 'That username is taken.' });
@@ -109,7 +157,7 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     });
 
     app.post('/api/login', authLimiter, async (req, res) => {
-        if (req.user) {
+        if (req.session?.passport?.user) {
             return res.status(400).json({ error: 'already_signed_in' });
         }
         const username = normalizeUsername(req.body?.username);
@@ -130,10 +178,66 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
             await new Promise((resolve, reject) => {
                 req.login(user, (err) => (err ? reject(err) : resolve()));
             });
-            res.json({ ok: true, id: user.id, username: user.username });
+            const token = await issue(user.id);
+            res.json({ ok: true, id: user.id, username: user.username, token });
         } catch (err) {
             console.error(err);
             res.status(500).json({ error: 'internal', message: 'Could not sign in. Try again.' });
+        }
+    });
+
+    app.post('/api/waitlist', waitlistLimiter, async (req, res) => {
+        const email = normalizeWaitlistEmail(req.body?.email);
+        const note = String(req.body?.note || '').trim().slice(0, 280);
+        if (!email || !isGmailAddress(email)) {
+            return res.status(400).json({
+                error: 'email',
+                message: 'Enter a Gmail address (@gmail.com or @googlemail.com).'
+            });
+        }
+        try {
+            const existing = await pool.query(
+                `SELECT status FROM access_waitlist WHERE lower(email) = lower($1)`,
+                [email]
+            );
+            const row = existing.rows[0];
+            if (row) {
+                if (row.status === 'pending') {
+                    return res.json({
+                        ok: true,
+                        message: 'Request received — we’ll email you when your Gmail can link.'
+                    });
+                }
+                if (row.status === 'approved') {
+                    return res.status(409).json({
+                        error: 'already_approved',
+                        message: 'That Gmail already has access. Create an account and link it from Inboxes.'
+                    });
+                }
+                return res.status(409).json({
+                    error: 'denied',
+                    message: 'That request was not approved. Contact support if you think this is a mistake.'
+                });
+            }
+            await pool.query(
+                `INSERT INTO access_waitlist (email, note, status)
+                 VALUES ($1, $2, 'pending')`,
+                [email, note || null]
+            );
+            recordUserAction('waitlist_requested');
+            res.status(201).json({
+                ok: true,
+                message: 'Request received — we’ll email you when your Gmail can link.'
+            });
+        } catch (err) {
+            if (err && err.code === '23505') {
+                return res.json({
+                    ok: true,
+                    message: 'Request received — we’ll email you when your Gmail can link.'
+                });
+            }
+            console.error(err);
+            res.status(500).json({ error: 'internal', message: 'Could not save request. Try again.' });
         }
     });
 
@@ -205,6 +309,10 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
                     message: 'This reset link is invalid or has expired.'
                 });
             }
+            const owner = await pool.query(`SELECT username FROM users WHERE id = $1`, [row.user_id]);
+            if (isDemoUsername(owner.rows[0]?.username)) {
+                return res.status(403).json(DEMO_READONLY);
+            }
             const passwordHash = await hashPassword(password);
             await pool.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, row.user_id]);
             await pool.query(
@@ -226,6 +334,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     app.post('/api/password/change', authLimiter, async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
+        if (isDemoUser(user)) {
+            return res.status(403).json(DEMO_READONLY);
+        }
         const currentPassword = String(req.body?.current_password ?? req.body?.currentPassword ?? '');
         const password = String(req.body?.password || '');
         const passwordConfirm = String(req.body?.password_confirm ?? req.body?.passwordConfirm ?? '');
@@ -302,10 +413,11 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
                  LIMIT 1`,
                 [user.id]
             );
-            const statuses = await listGoogleMailboxStatuses(user.id);
+            const demo = isDemoUser(row);
+            const statuses = demo ? [] : await listGoogleMailboxStatuses(user.id);
             const schedule = Boolean(row.timezone && row.digest_local_time);
             const discordLinked = Boolean(row.discord_id);
-            const hasMailbox = gmailRes.rows.length > 0;
+            const hasMailbox = demo || gmailRes.rows.length > 0;
 
             res.json({
                 id: row.id,
@@ -315,14 +427,15 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
                 discord_id: row.discord_id,
                 timezone: row.timezone,
                 digest_local_time: row.digest_local_time,
+                is_demo: demo,
                 setup: {
                     google: hasMailbox,
                     gmail: hasMailbox,
-                    schedule,
+                    schedule: demo || schedule,
                     discord: discordLinked,
-                    contact_email: Boolean(row.email)
+                    contact_email: Boolean(row.email) || demo
                 },
-                mailboxes_need_relink: statuses.some((box) => box.status === 'relink'),
+                mailboxes_need_relink: demo ? false : statuses.some((box) => box.status === 'relink'),
                 discord_server_invite: process.env.DISCORD_SERVER_INVITE || 'https://discord.gg/sDzA28WcjP',
                 discord_bot_invite: process.env.DISCORD_BOT_INVITE
                     || (process.env.DISCORD_CLIENT_ID
@@ -340,6 +453,12 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
         if (!user) return;
 
         try {
+            if (isDemoUser(user)) {
+                return res.json({
+                    mailboxes: [{ email: DEMO_MAILBOX, status: 'ok', is_contact: true }],
+                    contact_email: DEMO_MAILBOX
+                });
+            }
             const identity = await pool.query(`SELECT email FROM users WHERE id = $1`, [user.id]);
             const contact = (identity.rows[0]?.email || '').toLowerCase();
             const statuses = await listGoogleMailboxStatuses(user.id);
@@ -360,6 +479,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     app.post('/api/settings', async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
+        if (isDemoUser(user)) {
+            return res.status(403).json(DEMO_READONLY);
+        }
 
         const timezone = String(req.body?.timezone || '').trim();
         const digestTime = String(req.body?.digest_local_time || '').trim();
@@ -593,6 +715,8 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
 
     app.post('/api/logout', async (req, res, next) => {
         try {
+            const token = req.bearerToken || readToken(req);
+            await revoke(token);
             await destroySession(req, res);
             res.json({ ok: true });
         } catch (err) {
@@ -603,6 +727,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     app.delete('/api/discord', async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
+        if (isDemoUser(user)) {
+            return res.status(403).json(DEMO_READONLY);
+        }
 
         try {
             const prev = await pool.query(
@@ -631,6 +758,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     app.delete('/api/mailboxes', async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
+        if (isDemoUser(user)) {
+            return res.status(403).json(DEMO_READONLY);
+        }
 
         const email = String(req.body?.email || req.query?.email || '').trim();
         if (!email) {
@@ -694,6 +824,9 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
     app.delete('/api/account', async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
+        if (isDemoUser(user)) {
+            return res.status(403).json(DEMO_READONLY);
+        }
 
         const confirm = String(req.body?.confirm || '').trim().toLowerCase();
         if (confirm !== 'delete') {
@@ -733,13 +866,16 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone }) {
         }
     });
 
-    app.post('/api/ask', async (req, res) => {
+    app.post('/api/ask', askLimiter, async (req, res) => {
         const user = requireUser(req, res);
         if (!user) return;
 
         const text = String(req.body?.text || '').trim();
         if (!text) {
             return res.status(400).json({ error: 'text' });
+        }
+        if (text.length > 2000) {
+            return res.status(400).json({ error: 'text', message: 'Ask is too long (max 2000 characters).' });
         }
 
         const summarizerURL = (process.env.SUMMARIZER_URL || 'http://summarizer-service:8090').replace(/\/$/, '');

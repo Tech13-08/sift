@@ -14,8 +14,9 @@ const { startWatchRenewer } = require('./lib/gmail/renew');
 const { escapeHtml, render } = require('./lib/html');
 const { mailboxesHtml } = require('./lib/mailboxes');
 const { parseKey } = require('./lib/crypto/tokens');
-const { ensureOauthColumns, ensureUserIdentityColumns, migratePlaintextTokens } = require('./lib/crypto/migrate');
+const { ensureOauthColumns, ensureUserIdentityColumns, ensureAccessWaitlist, migratePlaintextTokens } = require('./lib/crypto/migrate');
 const { mountApi } = require('./lib/api');
+const { ensureDemoUser, isDemoUser } = require('./lib/demo-seed');
 const { metricsHandler, recordUserAction } = require('./lib/metrics');
 const pool = require('./lib/db');
 
@@ -96,7 +97,9 @@ async function start() {
     const tokenKey = parseKey(process.env.TOKEN_ENCRYPTION_KEY);
     await ensureOauthColumns(pool);
     await ensureUserIdentityColumns(pool);
+    await ensureAccessWaitlist(pool);
     await migratePlaintextTokens(pool, tokenKey);
+    await ensureDemoUser(pool);
 
     const redisClient = createClient({ url: redisUrl() });
     redisClient.on('error', (err) => console.error('Redis session store:', err));
@@ -119,10 +122,13 @@ async function start() {
         secret: sessionSecret,
         resave: false,
         saveUninitialized: false,
+        proxy: Boolean(webOrigin),
         cookie: {
             httpOnly: true,
             sameSite: 'lax',
-            secure: webOrigin.startsWith('https://')
+            secure: webOrigin.startsWith('https://'),
+            // Keep session across browser restarts on devices that allow it.
+            maxAge: 30 * 24 * 60 * 60 * 1000
         }
     }));
 
@@ -131,11 +137,15 @@ async function start() {
     app.use(express.urlencoded({ extended: false, limit: '64kb' }));
     app.use(express.json({ limit: '256kb' }));
 
+    const { createBearerAuth } = require('./lib/bearer-auth');
+    const bearer = createBearerAuth({ redis: redisClient, pool });
+    app.use(bearer.middleware);
+
     if (webOrigin) {
         app.use('/api', (req, res, next) => {
             res.setHeader('Access-Control-Allow-Origin', webOrigin);
             res.setHeader('Access-Control-Allow-Credentials', 'true');
-            res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
             res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
             if (req.method === 'OPTIONS') {
                 return res.sendStatus(204);
@@ -144,7 +154,14 @@ async function start() {
         });
     }
 
-    mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone });
+    mountApi(app, {
+        pool,
+        listGoogleMailboxStatuses,
+        isValidTimezone,
+        issueToken: bearer.issueToken,
+        revokeToken: bearer.revokeToken,
+        tokenFromReq: bearer.tokenFromReq
+    });
 
     app.get('/metrics', metricsHandler);
 
@@ -236,6 +253,9 @@ async function start() {
         if (!req.user) {
             return res.redirect(webOrigin ? `${webOrigin}/?error=login_first` : '/?error=login_first');
         }
+        if (isDemoUser(req.user)) {
+            return res.redirect(webOrigin ? `${webOrigin}/app?error=demo_readonly` : '/app?error=demo_readonly');
+        }
         passport.authenticate('discord')(req, res, next);
     });
 
@@ -247,6 +267,9 @@ async function start() {
     app.get('/auth/google', (req, res, next) => {
         if (!req.user) {
             return res.redirect(webOrigin ? `${webOrigin}/?error=login_first` : '/?error=login_first');
+        }
+        if (isDemoUser(req.user)) {
+            return res.redirect(webOrigin ? `${webOrigin}/app?error=demo_readonly` : '/app?error=demo_readonly');
         }
         passport.authenticate('google', {
             scope: ['profile', 'email', 'https://www.googleapis.com/auth/gmail.readonly'],
