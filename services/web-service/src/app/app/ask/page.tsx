@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { RequireAuth } from "@/components/require-auth";
 import { apiSend } from "@/lib/api";
+import { DiscordText } from "@/lib/discord-text";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -60,8 +61,8 @@ function AskView() {
       </form>
 
       {reply ? (
-        <div className="animate-sift-rise whitespace-pre-wrap rounded-lg border border-border/60 bg-card/50 p-4 text-foreground">
-          {reply}
+        <div className="animate-sift-rise rounded-lg border border-border/60 bg-card/50 p-4 text-foreground">
+          <DiscordText text={reply} />
         </div>
       ) : null}
     </div>

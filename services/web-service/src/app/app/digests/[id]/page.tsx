@@ -1,15 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { RequireAuth } from "@/components/require-auth";
 import { apiGet, type DigestListItem, type DigestMessage } from "@/lib/api";
+import { DiscordText } from "@/lib/discord-text";
+import { highlightMatch } from "@/lib/highlight";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 
 function DigestDetail() {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const highlight = (searchParams.get("q") || "").trim();
   const [digest, setDigest] = useState<DigestListItem | null>(null);
   const [messages, setMessages] = useState<DigestMessage[] | null>(null);
   const [error, setError] = useState(false);
@@ -54,18 +58,28 @@ function DigestDetail() {
     return <Skeleton className="h-40 w-full" />;
   }
 
+  const backHref = highlight
+    ? `/app/digests?q=${encodeURIComponent(highlight)}`
+    : "/app/digests";
+
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Link href="/app/digests" className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href={backHref} className="text-sm text-muted-foreground hover:text-foreground">
           ← Digests
         </Link>
         <h1 className="font-display mt-3 text-3xl tracking-tight">Digest</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {new Date(digest.created_at).toLocaleString()} · {digest.kind}
+          {highlight ? (
+            <>
+              {" · "}
+              <span className="text-amber">matches “{highlight}”</span>
+            </>
+          ) : null}
         </p>
         {digest.summary ? (
-          <p className="mt-4 whitespace-pre-wrap text-foreground/90">{digest.summary}</p>
+          <DiscordText className="mt-4" text={digest.summary} highlight={highlight || null} />
         ) : null}
       </div>
 
@@ -74,16 +88,25 @@ function DigestDetail() {
       ) : (
         byMailbox.map(([mailbox, items]) => (
           <section key={mailbox} className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium text-teal">{mailbox}</h2>
+            <h2 className="text-sm font-medium text-teal">
+              {highlightMatch(mailbox, highlight)}
+            </h2>
             <ul className="flex flex-col gap-2">
               {items.map((m) => (
                 <li key={m.id} className="rounded-lg border border-border/60 bg-card/50 p-4">
                   <p className="font-medium text-amber">
-                    {m.fact_summary || m.subject || "(no subject)"}
+                    {highlightMatch(
+                      m.fact_summary || m.subject || "(no subject)",
+                      highlight
+                    )}
                   </p>
-                  <p className="mt-1 text-sm text-muted-foreground">{m.from_address}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {highlightMatch(m.from_address, highlight)}
+                  </p>
                   {m.outcome ? (
-                    <p className="mt-2 text-xs text-muted-foreground">{m.outcome}</p>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {highlightMatch(m.outcome, highlight)}
+                    </p>
                   ) : null}
                 </li>
               ))}
@@ -103,7 +126,7 @@ function DigestDetail() {
                 <Badge variant="outline" className="mr-2">
                   skip
                 </Badge>
-                {m.from_address} - {m.subject}
+                {highlightMatch(`${m.from_address} - ${m.subject}`, highlight)}
               </li>
             ))}
           </ul>
@@ -116,7 +139,11 @@ function DigestDetail() {
 export default function DigestDetailPage() {
   return (
     <RequireAuth>
-      {() => <DigestDetail />}
+      {() => (
+        <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+          <DigestDetail />
+        </Suspense>
+      )}
     </RequireAuth>
   );
 }

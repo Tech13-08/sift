@@ -10,7 +10,7 @@ kind: Kustomization
 images:
 - name: sift-auth
   newName: sift-auth
-  newTag: "1789887138"
+  newTag: "1790214400"
 - name: sift-discord
   newName: sift-discord
   newTag: "1789626826"
@@ -22,4 +22,4 @@ images:
   newTag: "1789844605"
 - name: sift-web
   newName: sift-web
-  newTag: "1789886995"
+  newTag: "1790217031"

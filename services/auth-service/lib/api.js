@@ -661,17 +661,43 @@ function mountApi(app, { pool, listGoogleMailboxStatuses, isValidTimezone, issue
         let limit = parseInt(String(req.query.limit || '30'), 10);
         if (!Number.isFinite(limit) || limit < 1) limit = 30;
         if (limit > 100) limit = 100;
+        const q = String(req.query.q || '').trim().slice(0, 200);
 
         try {
-            const result = await pool.query(
-                `SELECT id::text AS id, window_start, window_end, kind, status, summary, created_at
-                 FROM digests
-                 WHERE user_id = $1
-                 ORDER BY created_at DESC
-                 LIMIT $2`,
-                [user.id, limit]
-            );
-            res.json({ digests: result.rows });
+            const result = q
+                ? await pool.query(
+                    `SELECT d.id::text AS id, d.window_start, d.window_end, d.kind, d.status, d.summary, d.created_at
+                     FROM digests d
+                     WHERE d.user_id = $1
+                       AND (
+                         position(lower($2) in lower(coalesce(d.summary, ''))) > 0
+                         OR EXISTS (
+                           SELECT 1
+                           FROM ingested_messages m
+                           WHERE m.digest_id = d.id
+                             AND m.user_id = d.user_id
+                             AND (
+                               position(lower($2) in lower(coalesce(m.subject, ''))) > 0
+                               OR position(lower($2) in lower(coalesce(m.from_address, ''))) > 0
+                               OR position(lower($2) in lower(coalesce(m.fact_summary, ''))) > 0
+                               OR position(lower($2) in lower(coalesce(m.fact_who, ''))) > 0
+                               OR position(lower($2) in lower(coalesce(m.fact_what, ''))) > 0
+                             )
+                         )
+                       )
+                     ORDER BY d.created_at DESC
+                     LIMIT $3`,
+                    [user.id, q, limit]
+                )
+                : await pool.query(
+                    `SELECT id::text AS id, window_start, window_end, kind, status, summary, created_at
+                     FROM digests
+                     WHERE user_id = $1
+                     ORDER BY created_at DESC
+                     LIMIT $2`,
+                    [user.id, limit]
+                );
+            res.json({ digests: result.rows, q: q || undefined });
         } catch (err) {
             console.error(err);
             res.status(500).json({ error: 'internal' });
