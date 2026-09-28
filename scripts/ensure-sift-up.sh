@@ -39,6 +39,20 @@ k3d cluster start "$CLUSTER" || true
 
 kubectl config use-context "$CONTEXT" >/dev/null
 
+# The k3d nginx LB crash-loops if it started before the server node; a restart unsticks it.
+if ! kubectl --request-timeout=10s get --raw /readyz >/dev/null 2>&1; then
+  echo "API unreachable; restarting k3d-${CLUSTER}-serverlb"
+  docker restart "k3d-${CLUSTER}-serverlb" >/dev/null || true
+  deadline=$((SECONDS + 90))
+  until kubectl --request-timeout=10s get --raw /readyz >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then
+      echo "ERROR: API still unreachable after LB restart"
+      exit 1
+    fi
+    sleep 5
+  done
+fi
+
 echo "waiting for core pods (up to ${TIMEOUT_PODS}s)…"
 apps=(postgres redis auth-service web-service ingestion-service summarizer-service discord-service cloudflared)
 deadline=$((SECONDS + TIMEOUT_PODS))

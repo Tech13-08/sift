@@ -9,7 +9,7 @@ TAG := $(shell date +%s)
 
 .PHONY: create-cluster delete-cluster apply-config apply-infra apply-postgres-init \
 	deploy-all start-world reset-world nuke clean-apps deploy-apps \
-	sync-branding sync-auth sync-web sync-ingestion sync-summarizer sync-discord sync-all watch-pods \
+	install-watchdog sync-branding sync-auth sync-web sync-ingestion sync-summarizer sync-discord sync-all watch-pods \
 	sync-secrets-from-env migrate-db-from-compose stop-compose-prod promote-k3d-prod \
 	pubsub-point-at-public ensure-up install-autostart install-ollama-autostart install-monitoring \
 	backup-db review-waitlist
@@ -102,6 +102,10 @@ ensure-up:
 # Register Windows "Sift Ensure Up" AtLogOn task (Ollama + Docker wait + ensure-up).
 install-autostart:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w $(CURDIR)/scripts/windows/Install-SiftAutostart.ps1)"
+
+# Register Windows "Sift Watchdog" task (every 5m: heal Docker / k3d if the site stays down).
+install-watchdog:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w $(CURDIR)/scripts/windows/Install-SiftWatchdog.ps1)"
 
 # Register Ollama AtStartup (needs one UAC approval; runs before Windows sign-in).
 install-ollama-autostart:

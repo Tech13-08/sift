@@ -16,6 +16,18 @@ On this server, Sift is set up to heal after reboot once Windows reaches user se
 | Docker Desktop  | Boot task + Docker AutoStart                                                  |
 | Ollama          | Boot task **Sift Start Ollama** (no sign-in; `make install-ollama-autostart`) |
 | k3d + Sift pods | `scripts/ensure-sift-up.sh` via **Sift Ensure Up** (AtLogOn)                  |
+| Mid-session heal | **Sift Watchdog** every 5m (`make install-watchdog`)                         |
+
+## Watchdog (Docker dies while signed in)
+
+Docker Desktop does not restart itself if its engine crashes, and the k3d server node can fail to start when Docker comes back. **Sift Watchdog** (`scripts/windows/Watch-Sift.ps1`, copied to `%LOCALAPPDATA%\Sift\`) checks `https://sift.falaktulsi.com` every 5 minutes. After 2 failed checks it:
+
+1. Starts Docker Desktop, or restarts it if the engine is unreachable (at most once per 30 min)
+2. `docker start k3d-sift-cluster-server-0` if it is not running
+3. Restarts `k3d-sift-cluster-serverlb`
+4. If the containers are up but the site is still down, restarts the `cloudflared` deployment
+
+It uses the Windows Docker CLI, so it works when WSL is unresponsive. It only runs while you are signed in to Windows. Log: `%LOCALAPPDATA%\Sift\watchdog.log`. The watchdog deletes `watchdog.log` and `ensure-up.log` every 3 days.
 
 
 Logs:
