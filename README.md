@@ -1,5 +1,5 @@
 # Sift
-
+![Status](https://img.shields.io/badge/status-not%20currently%20deployed-lightgrey)
 Your inbox, sifted.
 
 Sift watches the Gmail inboxes you link, keeps mail that would hurt to miss, and skips the rest. Once a day you get a digest on the web and in Discord too, if you want it there.
